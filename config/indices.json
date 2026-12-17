@@ -1,0 +1,24 @@
+{
+  "indices": [
+    {"code": "000001.SH", "name": "上证综合指数", "short": "上证指数", "tag": "大盘综合"},
+    {"code": "000300.SH", "name": "沪深300指数", "short": "沪深300", "tag": "大盘蓝筹"},
+    {"code": "399006.SZ", "name": "创业板指数", "short": "创业板指", "tag": "成长"},
+    {"code": "000905.SH", "name": "中证小盘500指数", "short": "中证500", "tag": "中盘"},
+    {"code": "000852.SH", "name": "中证1000指数", "short": "中证1000", "tag": "小盘"}
+  ],
+  "spans": [
+    {"key": "1Y", "label": "1年", "days": 243},
+    {"key": "3Y", "label": "3年", "days": 730},
+    {"key": "5Y", "label": "5年", "days": 1215},
+    {"key": "10Y", "label": "10年", "days": 2430},
+    {"key": "ALL", "label": "全部", "days": 0}
+  ],
+  "colors": {
+    "pe": "#4ea8ff",
+    "pb": "#38d9c5",
+    "pePct": "#ffb45c",
+    "pbPct": "#a78bfa",
+    "high": "#f0655f",
+    "low": "#3fbf7f"
+  }
+}

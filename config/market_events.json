@@ -1,0 +1,32 @@
+{
+  "meta": {
+    "title": "A股历轮行情上证指数重要高低点",
+    "index_code": "000001.SH",
+    "index_name": "上证综合指数",
+    "price_type": "盘中最高价 / 最低价（非收盘价）",
+    "source": "NeoData / Westock 逐日行情校验；牛熊划分参考公开复盘资料（Wind 口径）",
+    "verified_at": "2026-12-17",
+    "note": "高低点为当日盘中极值；标为进行中的节点表示本轮调整尚未确认结束；牛熊划分为市场共识口径，存在分歧时以脚注说明"
+  },
+  "events": [
+    {"date": "2005-06-06", "type": "low",  "price": 998.23,  "level": "major",     "cycle": "2005-2007 股改牛", "label": "998 点历史大底", "confirmed": true},
+    {"date": "2007-10-16", "type": "high", "price": 6124.04, "level": "major",     "cycle": "2005-2007 股改牛", "label": "6124 点历史最高", "confirmed": true},
+    {"date": "2008-10-28", "type": "low",  "price": 1664.93, "level": "major",     "cycle": "2008 金融危机熊", "label": "1664 点危机底", "confirmed": true},
+    {"date": "2009-08-04", "type": "high", "price": 3478.01, "level": "major",     "cycle": "四万亿反弹", "label": "3478 点反弹顶", "confirmed": true},
+    {"date": "2013-06-25", "type": "low",  "price": 1849.65, "level": "major",     "cycle": "2009-2013 长熊", "label": "1849 点长下影底", "confirmed": true},
+    {"date": "2015-06-12", "type": "high", "price": 5178.19, "level": "major",     "cycle": "2013-2015 杠杆牛", "label": "5178 点杠杆牛顶", "confirmed": true},
+    {"date": "2016-01-27", "type": "low",  "price": 2638.30, "level": "major",     "cycle": "2015-2016 去杠杆熊", "label": "2638 点熔断底", "confirmed": true},
+    {"date": "2018-01-29", "type": "high", "price": 3587.03, "level": "major",     "cycle": "2016-2018 价值慢牛", "label": "3587 点慢牛顶", "confirmed": true},
+    {"date": "2019-01-04", "type": "low",  "price": 2440.91, "level": "major",     "cycle": "2018 贸易摩擦熊", "label": "2440 点政策底", "confirmed": true},
+    {"date": "2021-02-18", "type": "high", "price": 3731.69, "level": "major",     "cycle": "2019-2021 核心资产牛", "label": "3731 点核心资产顶", "confirmed": true},
+    {"date": "2022-04-27", "type": "low",  "price": 2863.65, "level": "secondary", "cycle": "2021-2024 调整", "label": "2863 点日内低点", "confirmed": true},
+    {"date": "2022-10-31", "type": "low",  "price": 2885.09, "level": "secondary", "cycle": "2021-2024 调整", "label": "2885 点日内低点", "confirmed": true},
+    {"date": "2024-02-05", "type": "low",  "price": 2635.09, "level": "major",     "cycle": "924 行情", "label": "2635 点本轮起点", "confirmed": true},
+    {"date": "2024-09-18", "type": "low",  "price": 2689.70, "level": "secondary", "cycle": "924 行情", "label": "2689 点二次底", "confirmed": true},
+    {"date": "2024-10-08", "type": "high", "price": 3674.40, "level": "secondary", "cycle": "924 行情", "label": "3674 点首波日内高", "confirmed": true},
+    {"date": "2025-04-07", "type": "low",  "price": 3040.69, "level": "secondary", "cycle": "924 行情", "label": "3040 点关税冲击低", "confirmed": true},
+    {"date": "2025-11-14", "type": "high", "price": 4034.08, "level": "secondary", "cycle": "924 行情", "label": "4034 点阶段高", "confirmed": true},
+    {"date": "2026-05-14", "type": "high", "price": 4258.86, "level": "major",     "cycle": "924 行情", "label": "4258 点本轮高点", "confirmed": true},
+    {"date": "2026-11-26", "type": "low",  "price": 3455.04, "level": "secondary", "cycle": "进行中级调整", "label": "3455 点调整低点", "confirmed": false}
+  ]
+}
