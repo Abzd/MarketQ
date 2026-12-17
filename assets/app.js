@@ -1,15 +1,19 @@
 (function () {
   'use strict';
 
-  var M = window.MQ_MANIFEST;
-  if (!M) {
-    document.getElementById('sourceNote').textContent = '数据未加载：请先运行 scripts/build_dataset.py';
+  function note(s) { document.getElementById('sourceNote').textContent = s; }
+  if (location.protocol === 'file:' || !window.fetch) {
+    note('请通过本地服务打开：python scripts/serve.py → http://127.0.0.1:8000/');
     return;
   }
+  function getJSON(p) {
+    return fetch(p).then(function (r) {
+      if (!r.ok) { throw new Error(p + ' HTTP ' + r.status); }
+      return r.json();
+    });
+  }
 
-  /* ---- dataset loader: parse the pipe-delimited IndexValuation.txt ----
-     HTTP(S): fetch the txt directly.  file://: load IndexValuation.js, a
-     mechanical string copy of the same txt (browsers block file:// fetch). */
+  /* ---- parse the | delimited text into per-index column series ---- */
   function parseDataset(text, M) {
     var ds = M.dataset, sep = ds.delimiter;
     var lines = text.replace(/\r/g, '').split('\n');
@@ -46,33 +50,70 @@
              snapshot: M.snapshot, series: series };
   }
 
+  /* ---- load the daily txt files ----
+     1) scripts/serve.py exposes /api/index-valuations: one aggregate request.
+     2) plain static hosting: read data/dates.txt, then fetch each daily txt
+        concurrently and merge (no duplicated data files, no build step). */
   function loadDataset(M, cb) {
-    var ds = M.dataset, base = ds.base;
-    function fail(msg) {
-      document.getElementById('sourceNote').textContent = '数据未加载：' + msg;
-    }
+    var ds = M.dataset, header = ds.header;
+    function fail(msg) { note('数据未加载：' + msg); }
     function start(text) {
-      if (!text || text.indexOf(ds.header) !== 0) {
-        fail('格式不正确，请检查 ' + base + '/' + ds.file);
-        return;
+      var t = text ? text.replace(/^\r/, '') : '';
+      if (t.indexOf(header) !== 0) { fail('表头不匹配，请检查 config/dataset.json'); return; }
+      try { cb(parseDataset(t, M)); } catch (e) { fail('解析失败 ' + e.message); }
+    }
+    function fetchDaily(dirs, done) {
+      var texts = new Array(dirs.length), next = 0, active = 0, failed = 0, CONC = 24;
+      function pump() {
+        while (active < CONC && next < dirs.length) {
+          (function (k) {
+            active++;
+            fetch('data/' + dirs[k] + '/' + ds.daily_file).then(function (r) {
+              if (!r.ok) { throw new Error('HTTP ' + r.status); }
+              return r.text();
+            }).then(function (t) { texts[k] = t; }).catch(function () { texts[k] = ''; failed++; })
+              .then(function () {
+                active--;
+                if (next % 1000 === 0) { note('加载每日数据 ' + next + '/' + dirs.length + ' …'); }
+                if (next >= dirs.length && active === 0) { done(texts, failed); } else { pump(); }
+              });
+          })(next++);
+        }
       }
-      try { cb(parseDataset(text, M)); } catch (e) { fail('解析失败 ' + e.message); }
+      pump();
     }
-    function viaWrapper() {
-      var s = document.createElement('script');
-      s.src = base + '/' + ds.wrapper;
-      s.onload = function () { start(window.MQ_INDEX_VALUATION_TXT || ''); };
-      s.onerror = function () {
-        fail('无法加载 ' + base + '/' + ds.wrapper + '；请先运行 python scripts/build_dataset.py');
-      };
-      document.head.appendChild(s);
+    function viaIndex() {
+      fetch('data/' + ds.dates_index).then(function (r) {
+        if (!r.ok) { throw new Error('HTTP ' + r.status); }
+        return r.text();
+      }).then(function (t) {
+        var dirs = t.replace(/\r/g, '').split('\n').filter(Boolean);
+        if (!dirs.length) { fail('data/' + ds.dates_index + ' 为空'); return; }
+        fetchDaily(dirs, function (texts, failed) {
+          var out = [header];
+          texts.forEach(function (tx) {
+            tx.replace(/\r/g, '').split('\n').forEach(function (l, i) { if (i && l) { out.push(l); } });
+          });
+          note('已读取 ' + dirs.length + ' 个每日文件' + (failed ? '（' + failed + ' 个失败）' : ''));
+          start(out.join('\n'));
+        });
+      }).catch(function (e) { fail('无法读取 data/' + ds.dates_index + '：' + e.message); });
     }
-    if (location.protocol === 'file:' || !window.fetch) { viaWrapper(); return; }
-    fetch(base + '/' + ds.file).then(function (r) {
+    fetch(ds.aggregate_api).then(function (r) {
       if (!r.ok) { throw new Error('HTTP ' + r.status); }
       return r.text();
-    }).then(start).catch(viaWrapper);
+    }).then(function (t) {
+      if (t.replace(/^\r/, '').indexOf(header) === 0) { start(t); } else { viaIndex(); }
+    }).catch(viaIndex);
   }
+
+  Promise.all([getJSON('config/dataset.json'), getJSON('config/indices.json'),
+               getJSON('config/market_events.json'), getJSON('data/meta.json')])
+    .then(function (a) {
+      var M = { dataset: a[0], indices: a[1], events: a[2],
+                meta: a[3].meta || {}, snapshot: a[3].snapshot || {} };
+      loadDataset(M, boot);
+    }).catch(function (e) { note('配置加载失败：' + e.message); });
 
   function boot(D) {
   var CFG = D.indices, EV = D.events, SNAP = D.snapshot, S = D.series, META = D.meta;
@@ -471,6 +512,4 @@
   renderEventLevelSeg();
   updateAll();
   }
-
-  loadDataset(M, boot);
 })();

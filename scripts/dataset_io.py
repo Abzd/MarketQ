@@ -1,28 +1,28 @@
-"""Shared I/O for the pipe-delimited IndexValuation.txt dataset.
+"""Shared I/O for the per-trading-day IndexValuation.txt datasets.
 
-Storage layout (mirrors the internal `rs_data/YYYY/M/D/` convention)::
+Layout (month/day without leading zeros, same as the internal convention)::
 
-    rs_data/2026/12/17/IndexValuation.txt
+    data/2026/12/7/IndexValuation.txt
     SECU_CODE|DT|PE_TTM|PE_LYR|PB_LF|...
-    000001.SH|20050104|21.29|29.23|2.03|...
+    000001.SH|20261207|...
+    000300.SH|20261207|...
 
-One archive folder per fetch date; one txt file holds every index and every
-trading day used by MarketQ. DT is YYYYMMDD, empty cells mean "no data".
+One folder per trading day, one txt per folder, one row per index. Adding a
+new day's data is just dropping a new folder in -- no rebuild, no data copy.
 """
-import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-RS_DATA = ROOT / "rs_data"
+DATA = ROOT / "data"
 
 DELIMITER = "|"
 CODE_COL = "SECU_CODE"
 DATE_COL = "DT"
 FILE_NAME = "IndexValuation.txt"
-WRAPPER_NAME = "IndexValuation.js"
-META_NAME = "IndexValuation.meta.json"
+DATES_INDEX = "dates.txt"
+META_FILE = "meta.json"
 
-# (column name in the txt header, source field in the NeoData record, internal key)
+# (column in the txt header, NeoData source field, internal page key)
 COLUMNS = [
     ("PE_TTM", "pe_ttm", "pe"),
     ("PE_LYR", "pe_lyr", "pe_lyr"),
@@ -43,7 +43,6 @@ HEADER = DELIMITER.join([CODE_COL, DATE_COL] + [c[0] for c in COLUMNS])
 
 
 def cell(value):
-    """Render one value exactly as it should appear between two pipes."""
     if value is None or value == "":
         return ""
     if isinstance(value, bool):
@@ -57,56 +56,55 @@ def line(code, date, rec):
     return DELIMITER.join([code, date] + [cell(rec.get(src)) for _, src, _ in COLUMNS])
 
 
-def archive_dir(as_of=None):
-    """rs_data/YYYY/M/D, month and day without leading zeros (same as source layout)."""
-    if as_of is None:
-        import time
-        as_of = time.strftime("%Y-%m-%d")
-    y, m, d = as_of.split("-")
-    return RS_DATA / y / str(int(m)) / str(int(d))
+def daily_dir(date):
+    """YYYYMMDD -> data/YYYY/M/D (integers drop leading zeros)."""
+    return DATA / date[:4] / str(int(date[4:6])) / str(int(date[6:8]))
 
 
-def write_dataset(buckets, folder, code_order):
-    """buckets: {code: {YYYYMMDD: record}} -> folder/IndexValuation.txt"""
-    folder = Path(folder)
-    folder.mkdir(parents=True, exist_ok=True)
-    by_date = {}
-    for code, recs in buckets.items():
-        for date, rec in recs.items():
-            by_date.setdefault(date, {})[code] = rec
+def daily_path(date):
+    return daily_dir(date) / FILE_NAME
+
+
+def write_daily(date, recs, code_order, force=False):
+    """recs: {code: record}. Returns (path, written?) -- skips existing files by default."""
+    p = daily_path(date)
+    if p.exists() and not force:
+        return p, False
+    p.parent.mkdir(parents=True, exist_ok=True)
     order = {c: i for i, c in enumerate(code_order)}
-    lines = [HEADER]
-    for date in sorted(by_date):
-        for code in sorted(by_date[date], key=lambda c: order.get(c, 999)):
-            lines.append(line(code, date, by_date[date][code]))
-    path = folder / FILE_NAME
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="")
-    return path, len(lines) - 1
+    rows = [line(code, date, recs[code]) for code in sorted(recs, key=lambda c: order.get(c, 999))]
+    p.write_text("\n".join([HEADER] + rows) + "\n", encoding="utf-8", newline="")
+    return p, True
 
 
-def write_wrapper(folder):
-    """Mechanical file:// adapter: exposes the txt as a JS string, no data duplication."""
-    folder = Path(folder)
-    text = (folder / FILE_NAME).read_text(encoding="utf-8")
-    out = "window.MQ_INDEX_VALUATION_TXT = " + json.dumps(text, ensure_ascii=False) + ";\n"
-    (folder / WRAPPER_NAME).write_text(out, encoding="utf-8", newline="")
-    return folder / WRAPPER_NAME
+def all_daily_files():
+    files = list(DATA.glob("*/*/*/" + FILE_NAME))
+    return sorted(files, key=lambda p: tuple(int(x) for x in p.relative_to(DATA).parts[:3]))
 
 
-def read_dataset(folder):
-    """Parse back into {code: {date: {src_field: value}}} for verification."""
-    folder = Path(folder)
-    lines = (folder / FILE_NAME).read_text(encoding="utf-8").splitlines()
-    head = lines[0].split(DELIMITER)
-    pos = {h: i for i, h in enumerate(head)}
-    out = {}
-    for raw in lines[1:]:
-        if not raw:
-            continue
-        p = raw.split(DELIMITER)
-        rec = {"date": p[pos[DATE_COL]]}
-        for col, src, _ in COLUMNS:
-            v = p[pos[col]] if pos[col] < len(p) else ""
-            rec[src] = float(v) if v not in ("", None) else None
-        out.setdefault(p[pos[CODE_COL]], {})[rec["date"]] = rec
-    return out
+def date_dirs():
+    return ["/".join(p.relative_to(DATA).parts[:3]) for p in all_daily_files()]
+
+
+def write_dates_index():
+    dirs = date_dirs()
+    (DATA / DATES_INDEX).write_text("\n".join(dirs) + "\n", encoding="utf-8", newline="")
+    return len(dirs)
+
+
+def merged_text():
+    """HEADER + all daily data rows, in chronological order (no duplicated headers)."""
+    out = [HEADER]
+    for p in all_daily_files():
+        lines = p.read_text(encoding="utf-8").replace("\r", "").split("\n")
+        out.extend(l for l in lines[1:] if l)
+    return "\n".join(out) + "\n"
+
+
+def read_row(text_line):
+    p = text_line.split(DELIMITER)
+    rec = {"date": p[1]}
+    for i, (_, src, _) in enumerate(COLUMNS, start=2):
+        v = p[i] if i < len(p) else ""
+        rec[src] = float(v) if v else None
+    return p[0], rec

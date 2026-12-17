@@ -1,8 +1,9 @@
-"""Fetch index valuation history from NeoData MCP into one pipe-delimited txt.
+"""Fetch index valuation history from NeoData MCP into daily pipe-delimited txt files.
 
-Output: rs_data/YYYY/M/D/IndexValuation.txt (all indices, all dates in one file).
+Output: data/YYYY/M/D/IndexValuation.txt, one folder per trading day, one row per index.
+Existing daily files are kept (incremental update); use --force to overwrite.
 Credentials are read from CODEBUDDY_MCP_CONFIG (never hard-coded into the repo).
-Usage: python scripts/fetch_valuation.py [--as-of 2026-12-17]
+Usage: python scripts/fetch_valuation.py [--force]
 """
 import argparse
 import json
@@ -15,9 +16,6 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import dataset_io as io
-
-ROOT = Path(__file__).resolve().parent.parent
-DATA = ROOT / "data"
 
 INDICES = ["000001.SH", "000300.SH", "399006.SZ", "000905.SH", "000852.SH"]
 
@@ -104,7 +102,7 @@ def client():
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--as-of", default=None, help="archive folder date YYYY-MM-DD (default: today)")
+    ap.add_argument("--force", action="store_true", help="overwrite existing daily txt files")
     args = ap.parse_args()
     call = client()
     buckets = {c: {} for c in INDICES}
@@ -147,18 +145,23 @@ def main():
             "window_start": WINDOWS[0][0], "window_end": WINDOWS[-1][1],
             "fields": KEEP,
             "note": "指数与板块PE按全部成分股整体法计算(含亏损股); pe_ttm_ex_neg 为剔除负值口径; 近10年水位为最新值不随日期变化"}
-    folder = io.archive_dir(args.as_of)
-    folder.mkdir(parents=True, exist_ok=True)
-    (folder / io.META_NAME).write_text(
+    io.DATA.mkdir(exist_ok=True)
+    (io.DATA / io.META_FILE).write_text(
         json.dumps({"meta": meta, "snapshot": snapshots}, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    path, n = io.write_dataset(buckets, folder, INDICES)
-    io.write_wrapper(folder)
-    print("wrote", path.relative_to(ROOT), n, "rows")
+    by_date = {}
+    for code, recs in buckets.items():
+        for date, rec in recs.items():
+            by_date.setdefault(date, {})[code] = rec
+    written = 0
+    for date in sorted(by_date):
+        _, did = io.write_daily(date, by_date[date], INDICES, force=args.force)
+        written += int(did)
     for code, recs in buckets.items():
         ds = sorted(recs)
         print(f"  {code}: {len(ds)} rows  {ds[0] if ds else '-'} -> {ds[-1] if ds else '-'}")
-    print("run `python scripts/build_dataset.py` to refresh data/manifest.js")
+    dirs = io.write_dates_index()
+    print(f"daily folders: {dirs}, newly written: {written}, rows: {sum(len(v) for v in buckets.values())}")
 
 
 if __name__ == "__main__":
