@@ -1,8 +1,10 @@
-"""Fetch index valuation history from NeoData MCP and write static JSON for MarketQ.
+"""Fetch index valuation history from NeoData MCP into one pipe-delimited txt.
 
+Output: rs_data/YYYY/M/D/IndexValuation.txt (all indices, all dates in one file).
 Credentials are read from CODEBUDDY_MCP_CONFIG (never hard-coded into the repo).
-Usage: python scripts/fetch_valuation.py
+Usage: python scripts/fetch_valuation.py [--as-of 2026-12-17]
 """
+import argparse
 import json
 import os
 import sys
@@ -11,9 +13,11 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import dataset_io as io
+
 ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / "data"
-SERIES = DATA / "series"
 
 INDICES = ["000001.SH", "000300.SH", "399006.SZ", "000905.SH", "000852.SH"]
 
@@ -99,8 +103,9 @@ def client():
 
 
 def main():
-    DATA.mkdir(exist_ok=True)
-    SERIES.mkdir(exist_ok=True)
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--as-of", default=None, help="archive folder date YYYY-MM-DD (default: today)")
+    args = ap.parse_args()
     call = client()
     buckets = {c: {} for c in INDICES}
     snapshots = {}
@@ -142,19 +147,18 @@ def main():
             "window_start": WINDOWS[0][0], "window_end": WINDOWS[-1][1],
             "fields": KEEP,
             "note": "指数与板块PE按全部成分股整体法计算(含亏损股); pe_ttm_ex_neg 为剔除负值口径; 近10年水位为最新值不随日期变化"}
-    (DATA / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
-    (DATA / "snapshot.json").write_text(json.dumps(snapshots, ensure_ascii=False, indent=2), encoding="utf-8")
+    folder = io.archive_dir(args.as_of)
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / io.META_NAME).write_text(
+        json.dumps({"meta": meta, "snapshot": snapshots}, ensure_ascii=False, indent=2), encoding="utf-8")
 
+    path, n = io.write_dataset(buckets, folder, INDICES)
+    io.write_wrapper(folder)
+    print("wrote", path.relative_to(ROOT), n, "rows")
     for code, recs in buckets.items():
-        rows = [recs[d] for d in sorted(recs)]
-        out = {"code": code, "count": len(rows),
-               "start": rows[0]["date"] if rows else None,
-               "end": rows[-1]["date"] if rows else None, "rows": rows}
-        (SERIES / f"{code}.json").write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
-        print(f"  {code}: {len(rows)} rows  {out['start']} -> {out['end']}")
-
-    total = sum(len(v) for v in buckets.values())
-    print("TOTAL", total, "rows")
+        ds = sorted(recs)
+        print(f"  {code}: {len(ds)} rows  {ds[0] if ds else '-'} -> {ds[-1] if ds else '-'}")
+    print("run `python scripts/build_dataset.py` to refresh data/manifest.js")
 
 
 if __name__ == "__main__":

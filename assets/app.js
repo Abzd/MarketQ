@@ -1,12 +1,80 @@
 (function () {
   'use strict';
 
-  var D = window.MQ_DATA;
-  if (!D) {
-    document.getElementById('sourceNote').textContent = '数据未加载：请先运行 scripts/build_bundle.py';
+  var M = window.MQ_MANIFEST;
+  if (!M) {
+    document.getElementById('sourceNote').textContent = '数据未加载：请先运行 scripts/build_dataset.py';
     return;
   }
 
+  /* ---- dataset loader: parse the pipe-delimited IndexValuation.txt ----
+     HTTP(S): fetch the txt directly.  file://: load IndexValuation.js, a
+     mechanical string copy of the same txt (browsers block file:// fetch). */
+  function parseDataset(text, M) {
+    var ds = M.dataset, sep = ds.delimiter;
+    var lines = text.replace(/\r/g, '').split('\n');
+    var pos = {};
+    lines[0].split(sep).forEach(function (h, i) { pos[h] = i; });
+    if (pos[ds.code_col] === undefined || pos[ds.date_col] === undefined) {
+      throw new Error('表头缺少 ' + ds.code_col + ' / ' + ds.date_col);
+    }
+    var keys = ds.keys, cols = ds.columns, series = {};
+    M.indices.indices.forEach(function (it) {
+      var s = { code: it.code, dates: [] };
+      keys.forEach(function (k) { s[k] = []; });
+      series[it.code] = s;
+    });
+    for (var i = 1; i < lines.length; i++) {
+      var l = lines[i];
+      if (!l) { continue; }
+      var p = l.split(sep), s = series[p[pos[ds.code_col]]];
+      if (!s) { continue; }
+      var d = p[pos[ds.date_col]];
+      s.dates.push(d.slice(0, 4) + '-' + d.slice(4, 6) + '-' + d.slice(6, 8));
+      for (var j = 0; j < cols.length; j++) {
+        var v = p[pos[cols[j]]];
+        s[keys[j]].push(v === undefined || v === '' ? null : Number(v));
+      }
+    }
+    Object.keys(series).forEach(function (c) {
+      var s = series[c];
+      s.count = s.dates.length;
+      s.start = s.count ? s.dates[0].replace(/-/g, '') : null;
+      s.end = s.count ? s.dates[s.count - 1].replace(/-/g, '') : null;
+    });
+    return { meta: M.meta, indices: M.indices, events: M.events,
+             snapshot: M.snapshot, series: series };
+  }
+
+  function loadDataset(M, cb) {
+    var ds = M.dataset, base = ds.base;
+    function fail(msg) {
+      document.getElementById('sourceNote').textContent = '数据未加载：' + msg;
+    }
+    function start(text) {
+      if (!text || text.indexOf(ds.header) !== 0) {
+        fail('格式不正确，请检查 ' + base + '/' + ds.file);
+        return;
+      }
+      try { cb(parseDataset(text, M)); } catch (e) { fail('解析失败 ' + e.message); }
+    }
+    function viaWrapper() {
+      var s = document.createElement('script');
+      s.src = base + '/' + ds.wrapper;
+      s.onload = function () { start(window.MQ_INDEX_VALUATION_TXT || ''); };
+      s.onerror = function () {
+        fail('无法加载 ' + base + '/' + ds.wrapper + '；请先运行 python scripts/build_dataset.py');
+      };
+      document.head.appendChild(s);
+    }
+    if (location.protocol === 'file:' || !window.fetch) { viaWrapper(); return; }
+    fetch(base + '/' + ds.file).then(function (r) {
+      if (!r.ok) { throw new Error('HTTP ' + r.status); }
+      return r.text();
+    }).then(start).catch(viaWrapper);
+  }
+
+  function boot(D) {
   var CFG = D.indices, EV = D.events, SNAP = D.snapshot, S = D.series, META = D.meta;
   var C = CFG.colors;
   var PAGE_SIZE = 20;
@@ -402,4 +470,7 @@
   renderSpans();
   renderEventLevelSeg();
   updateAll();
+  }
+
+  loadDataset(M, boot);
 })();
