@@ -118,8 +118,7 @@
   function boot(D) {
   var CFG = D.indices, EV = D.events, SNAP = D.snapshot, S = D.series, META = D.meta;
   var C = CFG.colors;
-  var PAGE_SIZE = 20;
-  var state = { code: CFG.indices[0].code, span: 'ALL', events: true, level: 'all', page: 0 };
+  var state = { code: CFG.indices[0].code, span: 'ALL', events: true, level: 'all' };
   var cur = { dates: [], rows: [], rowByDate: {} };
   var charts = {};
 
@@ -216,7 +215,6 @@
     Array.prototype.forEach.call($('indexTabs').querySelectorAll('.tab'), function (b) {
       b.addEventListener('click', function () {
         state.code = b.getAttribute('data-code');
-        state.page = 0;
         renderTabs();
         updateAll();
       });
@@ -232,7 +230,6 @@
     Array.prototype.forEach.call($('spanSeg').querySelectorAll('button'), function (b) {
       b.addEventListener('click', function () {
         state.span = b.getAttribute('data-span');
-        state.page = 0;
         renderSpans();
         updateAll();
       });
@@ -453,29 +450,6 @@
       start: a / cur.dates.length * 100, end: b / cur.dates.length * 100 });
   }
 
-  function renderDetail() {
-    var rows = cur.rows.slice().reverse();
-    var pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
-    if (state.page >= pages) { state.page = pages - 1; }
-    if (state.page < 0) { state.page = 0; }
-    var part = rows.slice(state.page * PAGE_SIZE, (state.page + 1) * PAGE_SIZE);
-    $('detailTable').querySelector('tbody').innerHTML = part.map(function (r) {
-      return '<tr><td class="date">' + r.date + '</td>' +
-        '<td class="num">' + fmtNum(r.pe) + '</td>' +
-        '<td class="num">' + fmtNum(r.pb) + '</td>' +
-        '<td class="num">' + fmtNum(r.pe_pct, 1) + '</td>' +
-        '<td class="num">' + fmtNum(r.pb_pct, 1) + '</td>' +
-        '<td class="num">' + fmtNum(r.dy) + '</td>' +
-        '<td class="num">' + fmtNum(r.rp) + '</td>' +
-        '<td class="num">' + fmtNum(r.pe_ex) + '</td></tr>';
-    }).join('');
-    $('pageInfo').textContent = (state.page + 1) + ' / ' + pages + ' 页 · 共 ' + rows.length + ' 条';
-    $('prevPage').disabled = state.page === 0;
-    $('nextPage').disabled = state.page >= pages - 1;
-    $('detailSub').textContent = nameOf(state.code) + ' · ' + (cur.dates[0] || '—') + ' ~ ' +
-      (cur.dates[cur.dates.length - 1] || '—') + ' · 按日期倒序';
-  }
-
   function renderNotes() {
     var s = S[state.code], snap = SNAP[state.code] || {};
     $('sourceNote').textContent = '数据区间 ' + META.window_start + '–' + META.window_end +
@@ -493,7 +467,6 @@
     renderPct();
     renderCmp();
     renderEvents();
-    renderDetail();
     renderNotes();
   }
 
@@ -501,8 +474,6 @@
     state.events = e.target.checked;
     renderMain();
   });
-  $('prevPage').addEventListener('click', function () { state.page--; renderDetail(); });
-  $('nextPage').addEventListener('click', function () { state.page++; renderDetail(); });
   window.addEventListener('resize', function () {
     Object.keys(charts).forEach(function (k) { charts[k].resize(); });
   });
