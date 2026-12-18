@@ -124,6 +124,37 @@
 
   function $(id) { return document.getElementById(id); }
   function fmtDate(s) { return s.slice(0, 4) + '-' + s.slice(4, 6) + '-' + s.slice(6, 8); }
+  /* Real calendar-time axis: 'YYYY-MM-DD' -> local timestamp (avoids UTC date shift). */
+  function toTs(d) {
+    return new Date(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10)).getTime();
+  }
+  function tsDate(v) {
+    var t = new Date(+v);
+    if (isNaN(t.getTime())) { return ''; }
+    var p = function (x) { return (x < 10 ? '0' : '') + x; };
+    return t.getFullYear() + '-' + p(t.getMonth() + 1) + '-' + p(t.getDate());
+  }
+  var TIME_LABELS = {
+    year: '{yyyy}', month: '{yyyy}-{MM}', day: '{MM}-{dd}',
+    hour: '{MM}-{dd} {HH}:00', minute: '{HH}:{mm}',
+    second: '{HH}:{mm}:{ss}', millisecond: '{HH}:{mm}:{ss} {SSS}'
+  };
+  function timeAxis(extra) {
+    var a = axis({ type: 'time', boundaryGap: false,
+      axisLabel: { color: '#7b8fae', fontSize: 11, hideOverlap: true,
+        formatter: TIME_LABELS },
+      splitLine: { show: false } });
+    if (extra) { for (var k in extra) { a[k] = extra[k]; } }
+    return a;
+  }
+  /* Slider handles show the real date at each edge, not an ordinal index. */
+  function zoomLabel(v) {
+    var d = tsDate(v);
+    return /^\d{4}-/.test(d) && +d.slice(0, 4) > 1990 ? d.slice(0, 7) : '';
+  }
+  function tsSeries(values) {
+    return cur.dates.map(function (d, i) { return [toTs(d), values[i]]; });
+  }
   function fmtNum(v, d) {
     if (d === undefined) { d = 2; }
     return (v === null || v === undefined || !isFinite(v)) ? '—' : Number(v).toFixed(d);
@@ -187,7 +218,7 @@
     var dates = [], rows = [], map = {};
     for (var i = start; i < n; i++) {
       var r = {
-        date: fmtDate(s.dates[i]), pe: s.pe[i], pb: s.pb[i],
+        date: s.dates[i], pe: s.pe[i], pb: s.pb[i],
         pe_pct: s.pe_pct[i], pb_pct: s.pb_pct[i],
         dy: s.dy[i], rp: s.rp[i], pe_ex: s.pe_ex[i]
       };
@@ -280,7 +311,7 @@
     cur.dates.forEach(function (d) { valid[d] = 1; });
     return EV.events.filter(function (e) { return valid[e.date]; }).map(function (e) {
       return {
-        xAxis: e.date,
+        xAxis: toTs(e.date),
         name: e.label,
         lineStyle: { color: e.type === 'high' ? 'rgba(240,101,95,.42)' : 'rgba(63,191,127,.42)', type: 'dashed', width: 1 },
         label: { show: false }
@@ -311,15 +342,13 @@
       tooltip: Object.assign({}, TOOLTIP, {
         formatter: function (ps) {
           if (!ps || !ps.length) { return ''; }
-          var r = cur.rowByDate[ps[0].axisValue];
+          var r = cur.rows[ps[0].dataIndex];
           if (!r) { return ''; }
           return '<b>' + r.date + '</b><br/>PE (TTM)：' + fmtNum(r.pe) + ' 倍<br/>PB (LF)：' + fmtNum(r.pb) +
             ' 倍<br/>PE 近5年分位：' + fmtNum(r.pe_pct, 1) + '%<br/>PB 近5年分位：' + fmtNum(r.pb_pct, 1) + '%';
         }
       }),
-      xAxis: axis({ type: 'category', data: cur.dates, boundaryGap: false,
-        axisLabel: { color: '#7b8fae', fontSize: 11, formatter: function (v) { return v.slice(0, 7); } },
-        splitLine: { show: false } }),
+      xAxis: timeAxis(),
       yAxis: [
         axis({ type: 'value', name: 'PE (倍)', scale: true }),
         axis({ type: 'value', name: 'PB (倍)', scale: true, splitLine: { show: false } })
@@ -329,13 +358,14 @@
         { type: 'slider', xAxisIndex: 0, height: 16, bottom: 16, borderColor: '#1e2c44',
           backgroundColor: '#0c1422', fillerColor: 'rgba(78,168,255,.12)',
           handleStyle: { color: '#4ea8ff', borderColor: '#4ea8ff' },
-          textStyle: { color: '#7b8fae', fontSize: 10 }, filterMode: 'none' }
+          textStyle: { color: '#7b8fae', fontSize: 10 }, labelFormatter: zoomLabel,
+          filterMode: 'none' }
       ],
       series: [
-        { name: 'PE (TTM)', type: 'line', yAxisIndex: 0, data: pe, showSymbol: false,
+        { name: 'PE (TTM)', type: 'line', yAxisIndex: 0, data: tsSeries(pe), showSymbol: false,
           lineStyle: { width: 1.6, color: C.pe }, itemStyle: { color: C.pe },
           markLine: { symbol: 'none', silent: true, data: levelLines } },
-        { name: 'PB (LF)', type: 'line', yAxisIndex: 1, data: pb, showSymbol: false,
+        { name: 'PB (LF)', type: 'line', yAxisIndex: 1, data: tsSeries(pb), showSymbol: false,
           lineStyle: { width: 1.6, color: C.pb }, itemStyle: { color: C.pb },
           markLine: { symbol: 'none', silent: true, data: eventLines() } }
       ]
@@ -350,18 +380,17 @@
       legend: Object.assign({}, LEGEND, { data: ['PE 近5年分位', 'PB 近5年分位'] }),
       tooltip: Object.assign({}, TOOLTIP, { formatter: function (ps) {
         if (!ps || !ps.length) { return ''; }
-        var out = '<b>' + ps[0].axisValue + '</b>';
-        ps.forEach(function (p) { out += '<br/>' + p.marker + p.seriesName + '：' + fmtNum(p.value, 1) + '%'; });
+        var out = '<b>' + (cur.dates[ps[0].dataIndex] || '') + '</b>';
+        ps.forEach(function (p) { out += '<br/>' + p.marker + p.seriesName + '：' +
+          fmtNum(Array.isArray(p.value) ? p.value[1] : p.value, 1) + '%'; });
         return out;
       } }),
-      xAxis: axis({ type: 'category', data: cur.dates, boundaryGap: false,
-        axisLabel: { color: '#7b8fae', fontSize: 11, formatter: function (v) { return v.slice(0, 7); } },
-        splitLine: { show: false } }),
+      xAxis: timeAxis(),
       yAxis: axis({ type: 'value', min: 0, max: 100, interval: 25,
         axisLabel: { color: '#7b8fae', fontSize: 11, formatter: '{value}%' } }),
       dataZoom: [{ type: 'inside', xAxisIndex: 0, filterMode: 'none' }],
       series: [
-        { name: 'PE 近5年分位', type: 'line', data: cur.rows.map(function (r) { return r.pe_pct; }),
+        { name: 'PE 近5年分位', type: 'line', data: tsSeries(cur.rows.map(function (r) { return r.pe_pct; })),
           showSymbol: false, lineStyle: { width: 1.5, color: C.pePct }, itemStyle: { color: C.pePct },
           areaStyle: { color: 'rgba(255,180,92,.08)' },
           markLine: { symbol: 'none', silent: true, data: [
@@ -370,7 +399,7 @@
             { yAxis: 20, name: '20% 偏冷', lineStyle: { color: 'rgba(63,191,127,.55)', type: 'dashed' },
               label: { formatter: '{b}', color: '#3fbf7f', fontSize: 10, position: 'insideEndBottom' } }
           ] } },
-        { name: 'PB 近5年分位', type: 'line', data: cur.rows.map(function (r) { return r.pb_pct; }),
+        { name: 'PB 近5年分位', type: 'line', data: tsSeries(cur.rows.map(function (r) { return r.pb_pct; })),
           showSymbol: false, lineStyle: { width: 1.5, color: C.pbPct }, itemStyle: { color: C.pbPct } }
       ]
     };
