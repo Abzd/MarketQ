@@ -36,7 +36,8 @@ SECU_CODE|DT|PE_TTM|PE_LYR|PB_LF|PB_MRQ|PE_PERCENTILE_5Y|PB_PERCENTILE_5Y|DIVIDE
 
 ### 增量更新规则
 
-- `python scripts/fetch_valuation.py`：按 2 年分段调用 NeoData，默认**跳过已存在的日期文件**，只写新增交易日，并自动刷新 `data/dates.txt` 与 `data/meta.json`；`--force` 才覆盖。
+- `python scripts/fetch_valuation.py`：按 2 年分段调用 NeoData（动态生成到 `--end`，默认今天），**只补缺失的 (代码, 日期) 行**，绝不改动已有行；自动刷新 `data/dates.txt` 与 `data/meta.json`。`--force` 才原地刷新所拉代码的行，`--codes` 可只取部分指数。
+- **指数池以 `config/indices.json` 为唯一来源**（脚本与页面都读它，NeoData 单次最多 10 个代码）。新增指数时只需在该配置末尾加一条并跑一次脚本：新指数的历史行会按日合并进已有的每日 txt，日内顺序仍按该配置排列，原有行保持字节不变。不得为此重建全历史文件。
 - 手工补数据时，按上述格式放进对应日期文件夹，并在 `data/dates.txt` 末尾按序追加该目录（`scripts/serve.py` 会实时扫描目录树，本身不依赖索引）。
 - 不得为了「刷新方便」重新生成全历史聚合文件或数据副本。
 
@@ -51,9 +52,10 @@ SECU_CODE|DT|PE_TTM|PE_LYR|PB_LF|PB_MRQ|PE_PERCENTILE_5Y|PB_PERCENTILE_5Y|DIVIDE
 ## 3. 常用命令
 
 ```bash
-python scripts/fetch_valuation.py            # 增量补数据
-python scripts/fetch_valuation.py --force    # 覆盖已有日期
-python scripts/serve.py                      # 本地预览
+python scripts/fetch_valuation.py                              # 增量补数据
+python scripts/fetch_valuation.py --codes 000688.SH --end 20261216  # 只补单个指数
+python scripts/fetch_valuation.py --force                     # 原地刷新所拉代码的行
+python scripts/serve.py                                      # 本地预览
 git add -A && git commit -m "..." && git push origin master
 ```
 
@@ -61,4 +63,4 @@ git add -A && git commit -m "..." && git push origin master
 
 - 指数 PE 为整体法（含亏损成分股），`PE_TTM_EX_NEG` 为剔除负值口径。
 - `PE_PERCENTILE_5Y` / `PB_PERCENTILE_5Y` 是 NeoData 滚动 5 年窗口百分位；近10年水位为最新值快照，不作历史序列。
-- 各指数起点不同：上证 2005-01-04、沪深300 2005-04-08、中证500 2007-01-15、创业板指 2010-06-01、中证1000 2014-10-17。
+- 各指数起点不同：上证 2005-01-04、沪深300 2005-04-08、中证500 2007-01-15、创业板指 2010-06-01、中证1000 2014-10-17、科创50（000688.SH，上证科创板50成份指数）2020-07-23（指数发布日）。起点前不补该指数的行，也不需要补空值。

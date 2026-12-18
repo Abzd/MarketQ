@@ -77,6 +77,45 @@ def write_daily(date, recs, code_order, force=False):
     return p, True
 
 
+def code_order():
+    """Index pool order from config/indices.json (single source of truth)."""
+    import json
+    cfg = json.loads((ROOT / "config" / "indices.json").read_text(encoding="utf-8"))
+    return [it["code"] for it in cfg["indices"]]
+
+
+def merge_daily(date, recs, order=None, overwrite=False):
+    """Insert missing index rows into an existing daily txt; other rows stay byte-untouched.
+
+    When the index pool grows, only rows for newly listed codes are added, and the
+    file is re-ordered by config/indices.json. With overwrite=True, rows for the
+    given codes are refreshed in place instead. Creates the folder on a new day.
+    Returns (path, rows_written). No rebuild, no copy of the whole dataset.
+    """
+    p = daily_path(date)
+    if not p.exists():
+        p, _ = write_daily(date, recs, order or code_order())
+        return p, len(recs)
+    text = p.read_text(encoding="utf-8").replace("\r", "")
+    lines = text.split("\n")
+    if lines[0] != HEADER:
+        raise ValueError("bad header: " + str(p))
+    rows = [l for l in lines[1:] if l]
+    have = {l.split(DELIMITER, 1)[0]: l for l in rows}
+    fresh = {}
+    for c, r in recs.items():
+        l = line(c, date, r)
+        if c not in have or (overwrite and have[c] != l):
+            fresh[c] = l
+    if not fresh:
+        return p, 0
+    rank = {c: i for i, c in enumerate(order or code_order())}
+    merged = sorted([l for c, l in have.items() if c not in fresh] + list(fresh.values()),
+                    key=lambda l: rank.get(l.split(DELIMITER, 1)[0], 999))
+    p.write_text("\n".join([HEADER] + merged) + "\n", encoding="utf-8", newline="")
+    return p, len(fresh)
+
+
 def all_daily_files():
     files = list(DATA.glob("*/*/*/" + FILE_NAME))
     return sorted(files, key=lambda p: tuple(int(x) for x in p.relative_to(DATA).parts[:3]))

@@ -1,33 +1,29 @@
 """Fetch index valuation history from NeoData MCP into daily pipe-delimited txt files.
 
 Output: data/YYYY/M/D/IndexValuation.txt, one folder per trading day, one row per index.
-Existing daily files are kept (incremental update); use --force to overwrite.
+Incremental: existing rows are never touched; missing (code, date) rows are merged in.
+The index pool comes from config/indices.json, so adding an index there and running
+this script backfills its history into the existing daily folders.
+
 Credentials are read from CODEBUDDY_MCP_CONFIG (never hard-coded into the repo).
-Usage: python scripts/fetch_valuation.py [--force]
+Usage:
+  python scripts/fetch_valuation.py                       # all indices, up to today
+  python scripts/fetch_valuation.py --codes 000688.SH --end 20261216
+  python scripts/fetch_valuation.py --force               # refresh fetched rows in place
 """
 import argparse
 import json
 import os
 import sys
 import time
-import urllib.error
 import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import dataset_io as io
 
-INDICES = ["000001.SH", "000300.SH", "399006.SZ", "000905.SH", "000852.SH"]
-
-# 2-year windows keep each response under the 500-record cap per index.
-WINDOWS = [
-    ("20050101", "20061231"), ("20070101", "20081231"),
-    ("20090101", "20101231"), ("20110101", "20121231"),
-    ("20130101", "20141231"), ("20150101", "20161231"),
-    ("20170101", "20181231"), ("20190101", "20201231"),
-    ("20210101", "20221231"), ("20230101", "20241231"),
-    ("20250101", "20261217"),
-]
+START_YEAR = 2005
+MAX_CODES = 10  # NeoData valuation limit per request
 
 KEEP = [
     "date", "pe_ttm", "pe_lyr", "pb_lf", "pb_mrq",
@@ -37,6 +33,21 @@ KEEP = [
     "constituent_count", "loss_constituent_count",
     "total_market_cap", "float_market_cap",
 ]
+
+
+def windows(end):
+    """2-year segments from START_YEAR to end; keeps each response under 500 rows/index."""
+    out, y = [], START_YEAR
+    last = int(end[:4])
+    while y <= last:
+        a, b = f"{y}0101", f"{y + 1}1231"
+        if b >= end:
+            b = end
+        out.append((a, b))
+        if b == end:
+            break
+        y += 2
+    return out
 
 
 def client():
@@ -102,15 +113,29 @@ def client():
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--force", action="store_true", help="overwrite existing daily txt files")
+    ap.add_argument("--force", action="store_true", help="refresh fetched rows in place")
+    ap.add_argument("--codes", default="", help="comma-separated subset of config/indices.json")
+    ap.add_argument("--end", default=time.strftime("%Y%m%d"), help="last date YYYYMMDD (default: today)")
     args = ap.parse_args()
-    call = client()
-    buckets = {c: {} for c in INDICES}
-    snapshots = {}
 
-    for i, (start, end) in enumerate(WINDOWS, 1):
-        print(f"[{i:2d}/{len(WINDOWS)}] {start}-{end} ", end="", flush=True)
-        resp = call({"code": ",".join(INDICES), "start_date": start,
+    pool = io.code_order()
+    codes = [c.strip() for c in args.codes.split(",")] if args.codes else list(pool)
+    bad = [c for c in codes if c not in pool]
+    if bad:
+        ap.error("codes not in config/indices.json: " + ",".join(bad))
+    if len(codes) > MAX_CODES:
+        ap.error(f"NeoData accepts at most {MAX_CODES} codes per request")
+    wins = windows(args.end)
+    call = client()
+    buckets = {c: {} for c in codes}
+
+    meta_path = io.DATA / io.META_FILE
+    prev = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.exists() else {}
+    snapshots = dict(prev.get("snapshot", {}))
+
+    for i, (start, end) in enumerate(wins, 1):
+        print(f"[{i:2d}/{len(wins)}] {start}-{end} ", end="", flush=True)
+        resp = call({"code": ",".join(codes), "start_date": start,
                      "end_date": end, "limit": 500})
         rows = resp.get("result", [])
         counts = []
@@ -122,10 +147,8 @@ def main():
             counts.append(f"{code}:{len(hist)}")
             for r in hist:
                 d = r.get("date")
-                if not d:
-                    continue
-                rec = {k: r.get(k) for k in KEEP}
-                buckets[code][d] = rec
+                if d:
+                    buckets[code][d] = {k: r.get(k) for k in KEEP}
             if item.get("realtime_date"):
                 snapshots[code] = {
                     "code": code,
@@ -142,26 +165,29 @@ def main():
 
     meta = {"source": "NeoData valuation (股票数据库/估值查询)",
             "fetched_at": time.strftime("%Y-%m-%d %H:%M:%S"),
-            "window_start": WINDOWS[0][0], "window_end": WINDOWS[-1][1],
-            "fields": KEEP,
+            "window_start": wins[0][0], "window_end": wins[-1][1],
+            "index_pool": pool, "last_fetch_codes": codes, "fields": KEEP,
             "note": "指数与板块PE按全部成分股整体法计算(含亏损股); pe_ttm_ex_neg 为剔除负值口径; 近10年水位为最新值不随日期变化"}
     io.DATA.mkdir(exist_ok=True)
-    (io.DATA / io.META_FILE).write_text(
-        json.dumps({"meta": meta, "snapshot": snapshots}, ensure_ascii=False, indent=2), encoding="utf-8")
+    meta_path.write_text(json.dumps({"meta": meta, "snapshot": snapshots},
+                                    ensure_ascii=False, indent=2), encoding="utf-8")
 
     by_date = {}
     for code, recs in buckets.items():
         for date, rec in recs.items():
             by_date.setdefault(date, {})[code] = rec
-    written = 0
+    new_days, rows_written = 0, 0
     for date in sorted(by_date):
-        _, did = io.write_daily(date, by_date[date], INDICES, force=args.force)
-        written += int(did)
+        existed = io.daily_path(date).exists()
+        _, n = io.merge_daily(date, by_date[date], pool, overwrite=args.force)
+        new_days += int(not existed)
+        rows_written += n
     for code, recs in buckets.items():
         ds = sorted(recs)
         print(f"  {code}: {len(ds)} rows  {ds[0] if ds else '-'} -> {ds[-1] if ds else '-'}")
     dirs = io.write_dates_index()
-    print(f"daily folders: {dirs}, newly written: {written}, rows: {sum(len(v) for v in buckets.values())}")
+    print(f"daily folders: {dirs}, new folders: {new_days}, rows written: {rows_written}, "
+          f"fetched rows: {sum(len(v) for v in buckets.values())}")
 
 
 if __name__ == "__main__":
